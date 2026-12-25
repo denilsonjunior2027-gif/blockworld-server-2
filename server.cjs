@@ -25151,29 +25151,31 @@ async function evaluateVisualImages(images) {
   const key = process.env.OPENAI_API_KEY;
   if (!key) return result("quarantine", "A an\xE1lise visual n\xE3o est\xE1 configurada no servidor; a publica\xE7\xE3o com imagem foi retida.", ["visual_provider_not_configured"]);
   try {
-    const response = await fetch("https://api.openai.com/v1/moderations", {
-      method: "POST",
-      headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ model: "omni-moderation-latest", input: unique.map((image_url) => ({ type: "image_url", image_url: { url: image_url } })) }),
-      signal: AbortSignal.timeout(2e4)
-    });
-    if (!response.ok) {
-      const raw = await response.text();
-      let providerMessage = "";
-      try {
-        providerMessage = JSON.parse(raw)?.error?.message || JSON.parse(raw)?.error?.code || "";
-      } catch {
-        providerMessage = "";
-      }
-      providerMessage = String(providerMessage).replace(/sk-[A-Za-z0-9_-]+/g, "[CHAVE OCULTA]").replace(/data:image\/[^;]+;base64,[A-Za-z0-9+/=]+/gi, "[IMAGEM OCULTA]").slice(0, 320);
-      console.error(`[BLOCKWORLD Guard] OpenAI Moderation HTTP ${response.status}: ${providerMessage || "sem detalhe de erro"}`);
-      const reason = response.status === 401 || response.status === 403 ? "A chave OPENAI_API_KEY foi recusada pelo servi\xE7o. Confira a vari\xE1vel no Render e gere uma chave v\xE1lida." : response.status === 429 ? "O servi\xE7o de an\xE1lise visual atingiu o limite ou est\xE1 sem quota dispon\xEDvel. Confira o uso e a quota da API." : `O servi\xE7o de an\xE1lise visual recusou a imagem (HTTP ${response.status})${providerMessage ? `: ${providerMessage}` : ". Confira os Logs do Render."}`;
-      return result("quarantine", reason, [`visual_provider_http_${response.status}`]);
-    }
-    const payload = await response.json(), rows = payload?.results;
-    if (!Array.isArray(rows) || rows.length !== unique.length) return result("quarantine", "A resposta da an\xE1lise visual foi inv\xE1lida; a publica\xE7\xE3o foi retida.", ["visual_provider_invalid_response"]);
     let findings = [], rating = 9, action = "allow";
-    for (const row of rows) {
+    for (const image_url of unique) {
+      const response = await fetch("https://api.openai.com/v1/moderations", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+        // The moderation API accepts one image per request.
+        body: JSON.stringify({ model: "omni-moderation-latest", input: [{ type: "image_url", image_url: { url: image_url } }] }),
+        signal: AbortSignal.timeout(2e4)
+      });
+      if (!response.ok) {
+        const raw = await response.text();
+        let providerMessage = "";
+        try {
+          providerMessage = JSON.parse(raw)?.error?.message || JSON.parse(raw)?.error?.code || "";
+        } catch {
+          providerMessage = "";
+        }
+        providerMessage = String(providerMessage).replace(/sk-[A-Za-z0-9_-]+/g, "[CHAVE OCULTA]").replace(/data:image\/[^;]+;base64,[A-Za-z0-9+/=]+/gi, "[IMAGEM OCULTA]").slice(0, 320);
+        console.error(`[BLOCKWORLD Guard] OpenAI Moderation HTTP ${response.status}: ${providerMessage || "sem detalhe de erro"}`);
+        const reason = response.status === 401 || response.status === 403 ? "A chave OPENAI_API_KEY foi recusada pelo servi\xE7o. Confira a vari\xE1vel no Render e gere uma chave v\xE1lida." : response.status === 429 ? "O servi\xE7o de an\xE1lise visual atingiu o limite ou est\xE1 sem quota dispon\xEDvel. Confira o uso e a quota da API." : `O servi\xE7o de an\xE1lise visual recusou a imagem (HTTP ${response.status})${providerMessage ? `: ${providerMessage}` : ". Confira os Logs do Render."}`;
+        return result("quarantine", reason, [`visual_provider_http_${response.status}`]);
+      }
+      const payload = await response.json(), rows = payload?.results;
+      if (!Array.isArray(rows) || rows.length !== 1) return result("quarantine", "A resposta da an\xE1lise visual foi inv\xE1lida; a publica\xE7\xE3o foi retida.", ["visual_provider_invalid_response"]);
+      const row = rows[0];
       const c = row?.categories || {}, scores = row?.category_scores || {};
       if (c["sexual/minors"] || c.sexual) {
         action = "ban";
