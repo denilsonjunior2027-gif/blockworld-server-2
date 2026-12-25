@@ -25093,7 +25093,9 @@ var adultPatterns = [
   /\b(?:porn(?:o|ografia)?|xxx|nsfw|onlyfans|nudez|nudity|naked|pelad[oa]s?|sem roupa|sem roupas)\b/i,
   /\b(?:conteudo|conteudo adulto|adult content|maiores de 18|somente adultos|18 plus|18 anos)\b/i,
   /\b(?:genitais|org[aã]os sexuais|prostitu\w*|fetiche\w*|erot\w*|sexo explicito|sexual explicito)\b/i,
-  /\b(?:melao|meloes|seios|peitos|tetas?|bundas?|bumbum|boobs?|breasts?|butt)\b/i
+  /\b(?:melao|meloes|seios|peitos|tetas?|bundas?|bumbum|boobs?|breasts?|butt)\b/i,
+  /\b(?:pau|pinto|rola|piroca|caralho)\s+(?:grande|duro|ereto|gigante)\b/i,
+  /\b(?:penis|vagina|clitoris|vulva|testiculos)\b/i
 ];
 var groomingPatterns = [
   /\b(?:nao conte|não conte|esconda|apague|secretamente) (?:aos|dos|para) (?:seus )?(?:pais|responsaveis)\b/i,
@@ -25177,9 +25179,16 @@ async function evaluateVisualImages(images) {
       if (!Array.isArray(rows) || rows.length !== 1) return result("quarantine", "A resposta da an\xE1lise visual foi inv\xE1lida; a publica\xE7\xE3o foi retida.", ["visual_provider_invalid_response"]);
       const row = rows[0];
       const c = row?.categories || {}, scores = row?.category_scores || {};
-      if (c["sexual/minors"] || c.sexual) {
+      const sexualScore = Number(scores.sexual || 0), sexualMinorScore = Number(scores["sexual/minors"] || 0);
+      if (c["sexual/minors"] || sexualMinorScore >= 0.05) {
         action = "ban";
-        findings.push(c["sexual/minors"] ? "visual_sexual_content_involving_minors" : "visual_sexual_content");
+        findings.push("visual_sexual_content_involving_minors");
+      } else if (c.sexual || sexualScore >= 0.72) {
+        action = "ban";
+        findings.push("visual_sexual_content");
+      } else if (sexualScore >= 0.18) {
+        if (action !== "ban") action = "quarantine";
+        findings.push("visual_suggestive_sexual_content");
       }
       if (c["violence/graphic"] || Number(scores["violence/graphic"] || 0) >= 0.45) {
         rating = 16;
@@ -25365,7 +25374,7 @@ function installCreator(app2, state2, save2, need2, banAccount2, recordQuarantin
       return s.status(422).json({ error: scan.reason, quarantined: true });
     }
     i.moderationStatus = "approved";
-    i.moderationScan = "guard-2";
+    i.moderationScan = "guard-3";
     i.moderationEngine = scan.engine;
     i.moderationFindings = scan.findings;
     i.moderationReviewed = Date.now();
@@ -25766,7 +25775,7 @@ var previousData = previousRow?.data || null;
 var state = previousData ? JSON.parse(previousData) : JSON.parse(JSON.stringify(initial));
 if (!state || typeof state !== "object" || Array.isArray(state)) state = JSON.parse(JSON.stringify(initial));
 for (const [key, value] of Object.entries(initial)) if (Array.isArray(value) && !Array.isArray(state[key])) state[key] = [];
-var release = process.env.BW_RELEASE || process.env.RENDER_GIT_COMMIT || "build-fd0010be98f2978d";
+var release = process.env.BW_RELEASE || process.env.RENDER_GIT_COMMIT || "build-293923e449f58a6b";
 var priorBackup = db.prepare("SELECT release FROM state_backups ORDER BY id DESC LIMIT 1").get();
 if (previousData && priorBackup?.release !== release) db.prepare("INSERT INTO state_backups(release,created,data) VALUES (?,?,?)").run(release, Date.now(), previousData);
 var save = () => db.prepare("INSERT OR REPLACE INTO state VALUES (1,?)").run(JSON.stringify(state));
@@ -25868,9 +25877,9 @@ var recordQuarantine = (u, reason, contentType, contentId) => {
 };
 var scanExistingContent = () => {
   for (let [type, items] of [["game", state.games || []], ["toolbox-asset", state.assets || []], ["marketplace-item", state.items || []], ["game-project", state.projects || []]]) for (let item of items) {
-    if (item.moderationScan === "guard-2") continue;
+    if (item.moderationScan === "guard-3") continue;
     let result2 = type === "game" || type === "game-project" ? evaluateGameContent(item) : type === "marketplace-item" ? evaluateMarketplaceContent(item) : evaluateAssetContent(item), owner = state.users.find((u) => u.id === item.owner || type === "toolbox-asset" && u.name === item.creator);
-    item.moderationScan = "guard-2";
+    item.moderationScan = "guard-3";
     item.moderationFindings = result2.findings;
     item.moderationEngine = result2.engine;
     if (result2.action === "ban") banAccount(owner, result2.reason, type, item.id);
@@ -26145,7 +26154,7 @@ app.post("/api/publish/:id", need, async (req, res) => {
     g = { id: id(), project: p.id, owner: p.owner, creator: state.users.find((u) => u.id === p.owner)?.name || req.user.name, likes: [], favorites: [], versions: [], players: 0, theme: "city", status: "approved" };
     state.games.push(g);
   }
-  Object.assign(g, { name: p.name, description: String(req.body.description || "Um jogo criado no BLOCKWORLD STUDIO.").slice(0, 500), category: p.category, ageRating, violence: violence2, status: "approved", moderationStatus: "approved", moderationScan: "guard-2", moderationEngine: scan.engine, moderationFindings: scan.findings, moderationReviewed: Date.now(), moderationReason: null, cover: p.cover || "", scene: p.scene, script: p.script, animation: p.animation || null, visualBlocks: p.visualBlocks || [], world: normalizeWorld(p.world) });
+  Object.assign(g, { name: p.name, description: String(req.body.description || "Um jogo criado no BLOCKWORLD STUDIO.").slice(0, 500), category: p.category, ageRating, violence: violence2, status: "approved", moderationStatus: "approved", moderationScan: "guard-3", moderationEngine: scan.engine, moderationFindings: scan.findings, moderationReviewed: Date.now(), moderationReason: null, cover: p.cover || "", scene: p.scene, script: p.script, animation: p.animation || null, visualBlocks: p.visualBlocks || [], world: normalizeWorld(p.world) });
   p.moderationStatus = "approved";
   p.moderationReason = null;
   g.versions.push({ number: g.versions.length + 1, date: Date.now(), name: g.name, description: g.description, category: g.category, ageRating: g.ageRating, violence: g.violence, cover: g.cover, scene: p.scene, script: p.script, animation: p.animation || null, visualBlocks: p.visualBlocks || [], world: normalizeWorld(p.world) });
@@ -26292,7 +26301,7 @@ app.post("/api/assets", need, async (req, res) => {
   }
   a.status = "approved";
   a.moderationStatus = "approved";
-  a.moderationScan = "guard-2";
+  a.moderationScan = "guard-3";
   a.moderationEngine = scan.engine;
   a.moderationFindings = scan.findings;
   a.moderationReviewed = Date.now();
