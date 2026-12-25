@@ -25157,7 +25157,12 @@ async function evaluateVisualImages(images) {
       body: JSON.stringify({ model: "omni-moderation-latest", input: unique.map((image_url) => ({ type: "image_url", image_url: { url: image_url } })) }),
       signal: AbortSignal.timeout(2e4)
     });
-    if (!response.ok) return result("quarantine", "O servi\xE7o de an\xE1lise visual n\xE3o respondeu; a publica\xE7\xE3o foi retida para seguran\xE7a.", ["visual_provider_error"]);
+    if (!response.ok) {
+      const detail = (await response.text()).slice(0, 600).replace(/sk-[A-Za-z0-9_-]+/g, "[CHAVE OCULTA]");
+      console.error(`[BLOCKWORLD Guard] OpenAI Moderation HTTP ${response.status}: ${detail}`);
+      const reason = response.status === 401 || response.status === 403 ? "A chave OPENAI_API_KEY foi recusada pelo servi\xE7o. Confira a vari\xE1vel no Render e gere uma chave v\xE1lida." : response.status === 429 ? "O servi\xE7o de an\xE1lise visual atingiu o limite ou est\xE1 sem quota dispon\xEDvel. Confira o uso e a quota da API." : `O servi\xE7o de an\xE1lise visual recusou a imagem (HTTP ${response.status}). Confira os Logs do Render.`;
+      return result("quarantine", reason, [`visual_provider_http_${response.status}`]);
+    }
     const payload = await response.json(), rows = payload?.results;
     if (!Array.isArray(rows) || rows.length !== unique.length) return result("quarantine", "A resposta da an\xE1lise visual foi inv\xE1lida; a publica\xE7\xE3o foi retida.", ["visual_provider_invalid_response"]);
     let findings = [], rating = 9, action = "allow";
@@ -25180,8 +25185,9 @@ async function evaluateVisualImages(images) {
       }
     }
     return result(action, action === "ban" ? "A an\xE1lise visual detectou conte\xFAdo sexual/adulto proibido." : action === "quarantine" ? "A an\xE1lise visual encontrou um sinal de risco; publica\xE7\xE3o retida." : null, [...new Set(findings)], rating);
-  } catch {
-    return result("quarantine", "N\xE3o foi poss\xEDvel concluir a an\xE1lise visual; a publica\xE7\xE3o foi retida.", ["visual_provider_unavailable"]);
+  } catch (error) {
+    console.error(`[BLOCKWORLD Guard] OpenAI Moderation indispon\xEDvel: ${String(error?.name || "erro")} ${String(error?.message || "").slice(0, 240)}`);
+    return result("quarantine", "N\xE3o foi poss\xEDvel conectar ao servi\xE7o de an\xE1lise visual. Confira os Logs do Render e tente novamente.", ["visual_provider_unavailable"]);
   }
 }
 function glbMetadata(data) {
