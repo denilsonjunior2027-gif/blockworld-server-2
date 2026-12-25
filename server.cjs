@@ -25087,6 +25087,7 @@ function installCollaboration(app2, state2, save2, need2) {
 var import_node_crypto = require("node:crypto");
 
 // workspace:C:\Users\denilson\Documents\Codex\2026-12-21\blockworld-plataforma-de-jogos-3d-crie\outputs\blockworld\server\moderation.js
+var import_node_zlib = require("node:zlib");
 var LEET = Object.freeze({ "0": "o", "1": "i", "3": "e", "4": "a", "5": "s", "7": "t", "@": "a", "$": "s" });
 var normalize = (value) => String(value ?? "").normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[\u200b-\u200f\uFEFF]/g, "").replace(/[013457@$]/g, (c) => LEET[c] || c).replace(/[^a-z0-9]+/g, " ").trim().replace(/\s+/g, " ");
 var adultPatterns = [
@@ -25146,6 +25147,187 @@ function collectImageData(value, out = [], depth = 0, seen = /* @__PURE__ */ new
   }
   for (const item of Object.values(value).slice(0, 5e3)) collectImageData(item, out, depth + 1, seen);
   return out;
+}
+var crcTable = (() => {
+  const table = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 3988292384 ^ c >>> 1 : c >>> 1;
+    table[n] = c >>> 0;
+  }
+  return table;
+})();
+function crc32(buffer) {
+  let c = 4294967295;
+  for (const b of buffer) c = crcTable[(c ^ b) & 255] ^ c >>> 8;
+  return (c ^ 4294967295) >>> 0;
+}
+function pngChunk(name, data) {
+  const type = Buffer.from(name), out = Buffer.alloc(12 + data.length);
+  out.writeUInt32BE(data.length, 0);
+  type.copy(out, 4);
+  data.copy(out, 8);
+  out.writeUInt32BE(crc32(out.subarray(4, 8 + data.length)), 8 + data.length);
+  return out;
+}
+function colorRGB(hex) {
+  const h = String(hex || "#8aa6cf").replace("#", "");
+  return /^[a-f0-9]{6}$/i.test(h) ? [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)] : [138, 166, 207];
+}
+function moderationPng(triangles, yaw) {
+  const width = 192, height = 192, pixels = Buffer.alloc(width * height * 4), depth = new Float32Array(width * height);
+  depth.fill(-Infinity);
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+    const i = (y * width + x) * 4;
+    pixels[i] = 223;
+    pixels[i + 1] = 232;
+    pixels[i + 2] = 244;
+    pixels[i + 3] = 255;
+  }
+  const pts = triangles.flatMap((t) => t.points), min = [0, 1, 2].map((k) => Math.min(...pts.map((p) => p[k]))), max = [0, 1, 2].map((k) => Math.max(...pts.map((p) => p[k]))), center = min.map((v, k) => (v + max[k]) / 2);
+  const forward = [Math.cos(yaw) * 0.72, 0.48, Math.sin(yaw) * 0.72], right = [Math.sin(yaw), 0, -Math.cos(yaw)], up = [-forward[1] * Math.cos(yaw), Math.sqrt(1 - forward[1] * forward[1]), -forward[1] * Math.sin(yaw)];
+  const span = Math.max(1, ...max.map((v, k) => v - min[k])), scale = 145 / span;
+  for (const tri of triangles) {
+    const projected = tri.points.map((p) => {
+      const r = p.map((v, k) => v - center[k]);
+      return { x: width / 2 + (r[0] * right[0] + r[1] * right[1] + r[2] * right[2]) * scale, y: height / 2 - (r[0] * up[0] + r[1] * up[1] + r[2] * up[2]) * scale, z: r[0] * forward[0] + r[1] * forward[1] + r[2] * forward[2] };
+    });
+    const [a, b, c] = projected, area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+    if (Math.abs(area) < 0.01) continue;
+    const x0 = Math.max(0, Math.floor(Math.min(a.x, b.x, c.x))), x1 = Math.min(width - 1, Math.ceil(Math.max(a.x, b.x, c.x))), y0 = Math.max(0, Math.floor(Math.min(a.y, b.y, c.y))), y1 = Math.min(height - 1, Math.ceil(Math.max(a.y, b.y, c.y)));
+    const rgb = tri.color || [130, 150, 180], shade = 0.52 + Math.min(0.42, Math.abs(area) / (scale * scale * 2) * 0.3), col = rgb.map((v) => Math.min(255, Math.round(v * shade)));
+    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+      const px = x + 0.5, py = y + 0.5, wa = ((b.x - px) * (c.y - py) - (b.y - py) * (c.x - px)) / area, wb = ((c.x - px) * (a.y - py) - (c.y - py) * (a.x - px)) / area, wc = 1 - wa - wb;
+      if (wa < 0 || wb < 0 || wc < 0) continue;
+      const z = wa * a.z + wb * b.z + wc * c.z, index = y * width + x;
+      if (z <= depth[index]) continue;
+      depth[index] = z;
+      const i = index * 4;
+      pixels[i] = col[0];
+      pixels[i + 1] = col[1];
+      pixels[i + 2] = col[2];
+      pixels[i + 3] = 255;
+    }
+  }
+  const raw = Buffer.alloc(height * (1 + width * 4));
+  for (let y = 0; y < height; y++) pixels.copy(raw, y * (1 + width * 4) + 1, y * width * 4, (y + 1) * width * 4);
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8;
+  ihdr[9] = 6;
+  return `data:image/png;base64,${Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), pngChunk("IHDR", ihdr), pngChunk("IDAT", (0, import_node_zlib.deflateSync)(raw)), pngChunk("IEND", Buffer.alloc(0))]).toString("base64")}`;
+}
+function viewImages(triangles) {
+  if (!triangles.length) return [];
+  const sampled = triangles.length <= 2200 ? triangles : Array.from({ length: 2200 }, (_, i) => triangles[Math.floor(i * triangles.length / 2200)]);
+  return [0, Math.PI * 2 / 3, Math.PI * 4 / 3].map((yaw) => moderationPng(sampled, yaw));
+}
+function transformedPoint(point, node) {
+  if (Array.isArray(node?.matrix) && node.matrix.length === 16) {
+    const m = node.matrix, [x, y, z] = point;
+    return [m[0] * x + m[4] * y + m[8] * z + m[12], m[1] * x + m[5] * y + m[9] * z + m[13], m[2] * x + m[6] * y + m[10] * z + m[14]];
+  }
+  const [sx, sy, sz] = node?.scale || [1, 1, 1], [tx, ty, tz] = node?.translation || [0, 0, 0], q = node?.rotation || [0, 0, 0, 1];
+  let v = [point[0] * sx, point[1] * sy, point[2] * sz];
+  const u = [q[0], q[1], q[2]], s = q[3], dot = u[0] * v[0] + u[1] * v[1] + u[2] * v[2], uu = u[0] * u[0] + u[1] * u[1] + u[2] * u[2], cross = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+  v = [2 * dot * u[0] + (s * s - uu) * v[0] + 2 * s * cross[0] + tx, 2 * dot * u[1] + (s * s - uu) * v[1] + 2 * s * cross[1] + ty, 2 * dot * u[2] + (s * s - uu) * v[2] + 2 * s * cross[2] + tz];
+  return v;
+}
+function glbTriangles(data) {
+  try {
+    const b = Buffer.from(data.slice(data.indexOf(",") + 1), "base64");
+    let offset = 12, json = null, bin = null;
+    while (offset + 8 <= b.length) {
+      const size = b.readUInt32LE(offset), type = b.readUInt32LE(offset + 4);
+      offset += 8;
+      if (size > b.length - offset) return [];
+      if (type === 1313821514) json = JSON.parse(b.toString("utf8", offset, offset + size).trim());
+      if (type === 5130562) bin = b.subarray(offset, offset + size);
+      offset += size;
+    }
+    if (!json || !bin) return [];
+    const triangles = [], component = { 5120: [1, "readInt8"], 5121: [1, "readUInt8"], 5122: [2, "readInt16LE"], 5123: [2, "readUInt16LE"], 5125: [4, "readUInt32LE"], 5126: [4, "readFloatLE"] };
+    const read = (accessorIndex, item, componentIndex = 0) => {
+      const ac = json.accessors[accessorIndex], view = json.bufferViews[ac.bufferView], [bytes, method] = component[ac.componentType], count = ac.type === "VEC3" ? 3 : 1, stride = view.byteStride || bytes * count, at = (view.byteOffset || 0) + (ac.byteOffset || 0) + item * stride + componentIndex * bytes;
+      return bin[method](at);
+    };
+    const meshNodes = (json.nodes || []).filter((n) => Number.isInteger(n.mesh));
+    const instances = meshNodes.length ? meshNodes : (json.meshes || []).map((_, mesh) => ({ mesh }));
+    for (const node of instances) for (const primitive of json.meshes[node.mesh]?.primitives || []) {
+      const posIndex = primitive.attributes?.POSITION;
+      if (!Number.isInteger(posIndex)) continue;
+      const ac = json.accessors[posIndex];
+      if (!ac || ac.type !== "VEC3") continue;
+      const material = json.materials?.[primitive.material]?.pbrMetallicRoughness?.baseColorFactor || [0.52, 0.62, 0.75, 1], color = material.slice(0, 3).map((x) => Math.round(Math.max(0, Math.min(1, x)) * 255)), verts = Array.from({ length: Math.min(ac.count, 4e4) }, (_, i) => transformedPoint([read(posIndex, i, 0), read(posIndex, i, 1), read(posIndex, i, 2)], node));
+      let ids = primitive.indices === void 0 ? verts.map((_, i) => i) : Array.from({ length: Math.min(json.accessors[primitive.indices]?.count || 0, 6e4) }, (_, i) => read(primitive.indices, i));
+      const mode = primitive.mode ?? 4;
+      if (mode === 5) {
+        const source = ids;
+        ids = [];
+        for (let i = 2; i < source.length; i++) ids.push(source[i - 2], source[i - 1], source[i]);
+      }
+      if (mode !== 4 && mode !== 5) continue;
+      for (let i = 0; i + 2 < ids.length && triangles.length < 12e3; i += 3) if (verts[ids[i]] && verts[ids[i + 1]] && verts[ids[i + 2]]) triangles.push({ points: [verts[ids[i]], verts[ids[i + 1]], verts[ids[i + 2]]], color });
+    }
+    return triangles;
+  } catch {
+    return [];
+  }
+}
+function renderGlbModerationImages(data) {
+  if (typeof data !== "string" || !data.startsWith("data:model/gltf-binary;base64,")) return [];
+  return viewImages(glbTriangles(data));
+}
+function renderSceneModerationImages(scene) {
+  if (!Array.isArray(scene)) return [];
+  const triangles = [];
+  const push = (a, b, c, color) => {
+    if (triangles.length < 16e3) triangles.push({ points: [a, b, c], color });
+  };
+  for (const o of scene.slice(0, 500)) {
+    if (!o || o.hidden || o.kind === "vfx") continue;
+    const pos = o.position || [0, 0, 0], scale = o.scale || [1, 1, 1], color = colorRGB(o.color), rot = o.rotation || [0, 0, 0], sx = Math.max(0.02, Math.abs(scale[0] || 1)), sy = Math.max(0.02, Math.abs(scale[1] || 1)), sz = Math.max(0.02, Math.abs(scale[2] || 1));
+    const transform = (p) => {
+      let [x, y, z] = [p[0] * sx, p[1] * sy, p[2] * sz];
+      const [rx, ry, rz] = rot;
+      let c = Math.cos(rx), s = Math.sin(rx);
+      [y, z] = [y * c - z * s, y * s + z * c];
+      c = Math.cos(ry);
+      s = Math.sin(ry);
+      [x, z] = [x * c + z * s, -x * s + z * c];
+      c = Math.cos(rz);
+      s = Math.sin(rz);
+      [x, y] = [x * c - y * s, x * s + y * c];
+      return [x + (pos[0] || 0), y + (pos[1] || 0), z + (pos[2] || 0)];
+    };
+    const add = (a, b, c) => push(transform(a), transform(b), transform(c), color), type = String(o.type || "box").toLowerCase();
+    if (type === "sphere") {
+      const lat = 8, lon = 12;
+      for (let j = 0; j < lat; j++) for (let k = 0; k < lon; k++) {
+        const v = (u, w) => {
+          const a2 = Math.PI * u / lat, b2 = 2 * Math.PI * w / lon;
+          return [Math.sin(a2) * Math.cos(b2) / 2, Math.cos(a2) / 2, Math.sin(a2) * Math.sin(b2) / 2];
+        };
+        const a = v(j, k), b = v(j + 1, k), c = v(j + 1, k + 1), d = v(j, k + 1);
+        add(a, b, c);
+        add(a, c, d);
+      }
+    } else if (type === "cylinder") {
+      const n = 12;
+      for (let j = 0; j < n; j++) {
+        const a = 2 * Math.PI * j / n, b = 2 * Math.PI * (j + 1) / n, p = (t, y) => [Math.cos(t) / 2, y / 2, Math.sin(t) / 2];
+        add(p(a, -1), p(b, -1), p(b, 1));
+        add(p(a, -1), p(b, 1), p(a, 1));
+        add([0, -0.5, 0], p(b, -1), p(a, -1));
+        add([0, 0.5, 0], p(a, 1), p(b, 1));
+      }
+    } else {
+      const v = [[-0.5, -0.5, -0.5], [0.5, -0.5, -0.5], [0.5, 0.5, -0.5], [-0.5, 0.5, -0.5], [-0.5, -0.5, 0.5], [0.5, -0.5, 0.5], [0.5, 0.5, 0.5], [-0.5, 0.5, 0.5]], faces = [[0, 2, 1], [0, 3, 2], [4, 5, 6], [4, 6, 7], [0, 1, 5], [0, 5, 4], [3, 7, 6], [3, 6, 2], [0, 4, 7], [0, 7, 3], [1, 2, 6], [1, 6, 5]];
+      for (const f of faces) add(v[f[0]], v[f[1]], v[f[2]]);
+    }
+  }
+  return viewImages(triangles);
 }
 async function evaluateVisualImages(images) {
   const unique = [...new Set((images || []).filter((x) => typeof x === "string"))].slice(0, 5);
@@ -25359,7 +25541,12 @@ function installCreator(app2, state2, save2, need2, banAccount2, recordQuarantin
     quantity = Number(quantity);
     if (limited && (!Number.isInteger(quantity) || quantity < 1 || quantity > 1e4)) return s.status(400).json({ error: "A tiragem deve ter de 1 a 10.000 unidades." });
     let i = { id: (0, import_node_crypto.randomUUID)(), owner: q.user.id, name: String(name).slice(0, 60), description: String(description || "").slice(0, 500), category, preview, file, type, price, limited: !!limited, quantity: limited ? quantity : null, issued: 0, tags: String(tags || "").slice(0, 150), slot: slots[category], animation: Math.max(0, Math.min(10, Number(animation) || 0)), status: "approved", reviewed: Date.now(), created: Date.now() }, scan = evaluateMarketplaceContent2(i);
-    let visual = await evaluateVisualImages([...collectImageData({ preview }), ...collectImageData(type === "texture" ? { file } : {}), ...collectImageData(type === "model" ? { images: scan.visualImages } : {})]);
+    const modelViews = renderGlbModerationImages(type === "model" ? file : "");
+    if (type === "model" && !modelViews.length) {
+      recordQuarantine2(q.user, "N\xE3o foi poss\xEDvel gerar uma pr\xE9via visual segura do modelo 3D.", "marketplace-item", i.id);
+      return s.status(422).json({ error: "N\xE3o foi poss\xEDvel gerar a pr\xE9via visual do modelo 3D; publica\xE7\xE3o retida para an\xE1lise.", quarantined: true });
+    }
+    let visual = await evaluateVisualImages([...modelViews, ...collectImageData({ preview }), ...collectImageData(type === "texture" ? { file } : {}), ...collectImageData(type === "model" ? { images: scan.visualImages } : {})]);
     if (visual.action === "ban" || scan.action === "allow" && visual.action === "quarantine") scan = visual;
     else if (visual.action === "allow") {
       scan.rating = Math.max(scan.rating, visual.rating);
@@ -25775,7 +25962,7 @@ var previousData = previousRow?.data || null;
 var state = previousData ? JSON.parse(previousData) : JSON.parse(JSON.stringify(initial));
 if (!state || typeof state !== "object" || Array.isArray(state)) state = JSON.parse(JSON.stringify(initial));
 for (const [key, value] of Object.entries(initial)) if (Array.isArray(value) && !Array.isArray(state[key])) state[key] = [];
-var release = process.env.BW_RELEASE || process.env.RENDER_GIT_COMMIT || "build-293923e449f58a6b";
+var release = process.env.BW_RELEASE || process.env.RENDER_GIT_COMMIT || "build-e2615db0c3319a68";
 var priorBackup = db.prepare("SELECT release FROM state_backups ORDER BY id DESC LIMIT 1").get();
 if (previousData && priorBackup?.release !== release) db.prepare("INSERT INTO state_backups(release,created,data) VALUES (?,?,?)").run(release, Date.now(), previousData);
 var save = () => db.prepare("INSERT OR REPLACE INTO state VALUES (1,?)").run(JSON.stringify(state));
@@ -26117,7 +26304,7 @@ app.post("/api/publish/:id", need, async (req, res) => {
   if (!p) return res.sendStatus(404);
   if (state.users.find((u) => u.id === p.owner)?.moderation?.permanentBan) return res.status(403).json({ error: "Este projeto foi removido junto \xE0 conta banida." });
   let scan = evaluateGameContent({ ...p, description: req.body.description || "", ageRating: req.body.ageRating, violence: req.body.violence });
-  let visual = await evaluateVisualImages(collectImageData({ ...p, cover: p.cover }));
+  let visual = await evaluateVisualImages([...renderSceneModerationImages(p.scene), ...collectImageData({ ...p, cover: p.cover })]);
   if (visual.action === "ban" || scan.action === "allow" && visual.action === "quarantine") scan = visual;
   else if (visual.action === "allow") {
     scan.rating = Math.max(scan.rating, visual.rating);
@@ -26285,7 +26472,7 @@ app.post("/api/assets", need, async (req, res) => {
   let { name, type, scene, worldPatch } = req.body;
   if (!name || !Array.isArray(scene) || scene.length > 500) return res.sendStatus(400);
   let a = { id: id(), owner: req.user.id, name: String(name).slice(0, 60), type: String(type || "Modelo 3D").slice(0, 30), scene, worldPatch: worldPatch && typeof worldPatch === "object" ? worldPatch : {}, creator: req.user.name }, scan = evaluateAssetContent(a);
-  let visual = await evaluateVisualImages(collectImageData(a));
+  let visual = await evaluateVisualImages([...renderSceneModerationImages(a.scene), ...collectImageData(a)]);
   if (visual.action === "ban" || scan.action === "allow" && visual.action === "quarantine") scan = visual;
   else if (visual.action === "allow") {
     scan.rating = Math.max(scan.rating, visual.rating);
