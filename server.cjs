@@ -25158,9 +25158,16 @@ async function evaluateVisualImages(images) {
       signal: AbortSignal.timeout(2e4)
     });
     if (!response.ok) {
-      const detail = (await response.text()).slice(0, 600).replace(/sk-[A-Za-z0-9_-]+/g, "[CHAVE OCULTA]");
-      console.error(`[BLOCKWORLD Guard] OpenAI Moderation HTTP ${response.status}: ${detail}`);
-      const reason = response.status === 401 || response.status === 403 ? "A chave OPENAI_API_KEY foi recusada pelo servi\xE7o. Confira a vari\xE1vel no Render e gere uma chave v\xE1lida." : response.status === 429 ? "O servi\xE7o de an\xE1lise visual atingiu o limite ou est\xE1 sem quota dispon\xEDvel. Confira o uso e a quota da API." : `O servi\xE7o de an\xE1lise visual recusou a imagem (HTTP ${response.status}). Confira os Logs do Render.`;
+      const raw = await response.text();
+      let providerMessage = "";
+      try {
+        providerMessage = JSON.parse(raw)?.error?.message || JSON.parse(raw)?.error?.code || "";
+      } catch {
+        providerMessage = "";
+      }
+      providerMessage = String(providerMessage).replace(/sk-[A-Za-z0-9_-]+/g, "[CHAVE OCULTA]").replace(/data:image\/[^;]+;base64,[A-Za-z0-9+/=]+/gi, "[IMAGEM OCULTA]").slice(0, 320);
+      console.error(`[BLOCKWORLD Guard] OpenAI Moderation HTTP ${response.status}: ${providerMessage || "sem detalhe de erro"}`);
+      const reason = response.status === 401 || response.status === 403 ? "A chave OPENAI_API_KEY foi recusada pelo servi\xE7o. Confira a vari\xE1vel no Render e gere uma chave v\xE1lida." : response.status === 429 ? "O servi\xE7o de an\xE1lise visual atingiu o limite ou est\xE1 sem quota dispon\xEDvel. Confira o uso e a quota da API." : `O servi\xE7o de an\xE1lise visual recusou a imagem (HTTP ${response.status})${providerMessage ? `: ${providerMessage}` : ". Confira os Logs do Render."}`;
       return result("quarantine", reason, [`visual_provider_http_${response.status}`]);
     }
     const payload = await response.json(), rows = payload?.results;
