@@ -25092,11 +25092,16 @@ var LEET = Object.freeze({ "0": "o", "1": "i", "3": "e", "4": "a", "5": "s", "7"
 var normalize = (value) => String(value ?? "").normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[\u200b-\u200f\uFEFF]/g, "").replace(/[013457@$]/g, (c) => LEET[c] || c).replace(/[^a-z0-9]+/g, " ").trim().replace(/\s+/g, " ");
 var adultPatterns = [
   /\b(?:porn(?:o|ografia)?|xxx|nsfw|onlyfans|nudez|nudity|naked|pelad[oa]s?|sem roupa|sem roupas)\b/i,
-  /\b(?:conteudo|conteudo adulto|adult content|maiores de 18|somente adultos|18 plus|18 anos)\b/i,
+  /\b(?:conteudo adulto|adult content|maiores de idade|somente adultos|adult only)\b/i,
   /\b(?:genitais|org[aã]os sexuais|prostitu\w*|fetiche\w*|erot\w*|sexo explicito|sexual explicito)\b/i,
-  /\b(?:melao|meloes|seios|peitos|tetas?|bundas?|bumbum|boobs?|breasts?|butt)\b/i,
+  /\b(?:melao|meloes|seios|peitos|tetas?|bundas?|bumbum|boobs?|breasts?|butt)\b.{0,18}\b(?:grande|gigante|enorme|exposto|sexual|sensual|balancando)\b/i,
+  /\b(?:grande|gigante|enorme|exposto|sexual|sensual|balancando)\b.{0,18}\b(?:melao|meloes|seios|peitos|tetas?|bundas?|bumbum|boobs?|breasts?|butt)\b/i,
   /\b(?:pau|pinto|rola|piroca|caralho)\s+(?:grande|duro|ereto|gigante)\b/i,
   /\b(?:penis|vagina|clitoris|vulva|testiculos)\b/i
+];
+var suggestivePatterns = [
+  /\b(?:melao|meloes|seios|peitos|tetas?|bundas?|bumbum|boobs?|breasts?|butt)\b/i,
+  /\b(?:sensual|provocante|sedutor|sedutora|fetiche)\b/i
 ];
 var groomingPatterns = [
   /\b(?:nao conte|não conte|esconda|apague|secretamente) (?:aos|dos|para) (?:seus )?(?:pais|responsaveis)\b/i,
@@ -25106,7 +25111,7 @@ var groomingPatterns = [
 ];
 var externalLink = /\b(?:https?:\/\/|www\.|discord\.gg|wa\.me|t\.me)\S*/i;
 var highViolence = /\b(?:gore|desmembr\w*|decapit\w*|tortura\w*|execu\w*|massacre\w*|suicid\w*|auto.?mutil\w*)\b/i;
-var violence = /\b(?:violenc\w*|sangue|blood|arma\w*|weapon\w*|gun\w*|tiro\w*|shoot\w*|matar|morte|kill\w*|combate|batalha|luta|fight\w*|terror\w*)\b/i;
+var violence = /\b(?:violenc\w*|sangue|blood|arma\w*|weapon\w*|gun\w*|sniper\w*|rifle\w*|fuzil\w*|atirador\w*|tiro\w*|shoot\w*|matar|morte|kill\w*|combate|batalha|luta|fight\w*|terror\w*)\b/i;
 var exploit = /\b(?:steal.{0,20}(?:password|senha|token)|roubar.{0,20}(?:senha|conta|token)|keylogger|credential.?steal|exfiltrat\w*|ransomware|malware|virus)\b/i;
 function collect(value, out = [], depth = 0, seen = /* @__PURE__ */ new Set()) {
   if (depth > 12 || value == null) return out;
@@ -25423,17 +25428,18 @@ function glbMetadata(data) {
   }
 }
 function result(action, reason, findings = [], rating = 9) {
-  return { action, reason, findings, rating, engine: "BLOCKWORLD Guard rules v2" };
+  return { action, reason, findings, rating, engine: "BLOCKWORLD Guard rules v3" };
 }
 function evaluateContent(content, { metadata = content, allowViolenceRating = false, uninspectable = false } = {}) {
   const text = normalize(content), surface = normalize(metadata), findings = [];
   if (adultPatterns.some((rule) => rule.test(text))) findings.push("adult_or_sexual_content");
   if (exploit.test(text)) findings.push("malware_or_credential_theft");
   if (findings.length) return result("ban", findings.includes("adult_or_sexual_content") ? "Conte\xFAdo sexual/adulto expl\xEDcito ou instru\xE7\xE3o de roubo de credenciais detectada." : "C\xF3digo ou instru\xE7\xE3o de malware/roubo de credenciais detectado.", findings);
+  if (suggestivePatterns.some((rule) => rule.test(text))) findings.push("possibly_suggestive_content");
   if (groomingPatterns.some((rule) => rule.test(surface))) findings.push("unsafe_contact_or_grooming");
   if (externalLink.test(surface)) findings.push("external_link");
   if (uninspectable) findings.push("asset_not_inspectable");
-  if (findings.length) return result("quarantine", "Conte\xFAdo retido: h\xE1 sinais de contato externo, seguran\xE7a ou arquivo que n\xE3o p\xF4de ser inspecionado.", findings);
+  if (findings.length) return result("quarantine", "Conte\xFAdo retido para revis\xE3o: h\xE1 um termo sugestivo, contato externo, sinal de seguran\xE7a ou arquivo que n\xE3o p\xF4de ser inspecionado.", findings);
   const ageRating = highViolence.test(text) ? 16 : violence.test(text) ? 14 : 9;
   if (ageRating > 9) findings.push(ageRating === 16 ? "graphic_or_severe_violence" : "violence");
   return result("allow", null, findings, allowViolenceRating ? ageRating : 9);
@@ -25581,7 +25587,7 @@ function installCreator(app2, state2, save2, need2, banAccount2, recordQuarantin
       return s.status(422).json({ error: scan.reason, quarantined: true });
     }
     i.moderationStatus = "approved";
-    i.moderationScan = "guard-4";
+    i.moderationScan = "guard-5";
     i.moderationEngine = scan.engine;
     i.moderationFindings = scan.findings;
     i.moderationReviewed = Date.now();
@@ -26128,7 +26134,7 @@ if (previousData) {
 }
 if (!state || typeof state !== "object" || Array.isArray(state)) state = JSON.parse(JSON.stringify(initial));
 for (const [key, value] of Object.entries(initial)) if (Array.isArray(value) && !Array.isArray(state[key])) state[key] = [];
-var release = process.env.BW_RELEASE || process.env.RENDER_GIT_COMMIT || "build-750f3c4929ebec95";
+var release = process.env.BW_RELEASE || process.env.RENDER_GIT_COMMIT || "build-0a7faf5d370c590b";
 var priorBackup = db.prepare("SELECT release FROM state_backups ORDER BY id DESC LIMIT 1").get();
 if (previousData && previousDataValid && priorBackup?.release !== release) db.prepare("INSERT INTO state_backups(release,created,data) VALUES (?,?,?)").run(release, Date.now(), previousData);
 db.exec("DELETE FROM state_backups WHERE id NOT IN (SELECT id FROM state_backups ORDER BY id DESC LIMIT 20)");
@@ -26202,7 +26208,6 @@ var validBirthDate = (v) => {
 };
 var safeUser = (u) => u ? { id: u.id, name: u.name, displayName: u.displayName || u.name, email: u.email || null, emailVerified: !!u.emailVerified, avatar: u.avatar, bio: u.bio || "", friends: u.friends || [], color: u.color || "#3979df", avatarColor: u.avatarColor || null, face: u.face || "feliz", appearance: state.inventory?.[u.id]?.equipped || {}, ageGroup: accountAge(u), ageCategory: ageCategory(u), birthDateSet: !!u.birthDate, createdAt: u.createdAt || null, guest: !!u.guest, vip: (state.subscriptions || []).some((x) => x.user === u.id && x.plan === "vip" && x.expiresAt > Date.now()), moderation: u.moderation?.permanentBan && !isPlatformOwner(u) ? { permanentBan: true, reason: u.moderation.reason, date: u.moderation.date } : null, privacy: u.privacy || { friendRequests: "everyone", messages: "friends", join: "friends", showOnline: true } } : null;
 var gameText = (p) => [p.name, p.category, p.description, p.script, ...(p.scene || []).map((o) => o.name)].join(" ").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
-var explicitGameText = (v) => /\b(nudez|nu|pelad[oa]|naked|nudity|porno|pornografia|porn|sexual|sexo|sex|bunda|bundas|bumbum|butt|boob|breast|melao|meloes|seios|peitos|teta|nalgas|genitais|prostitu|fetiche|erot|onlyfans)\w*\b/i.test(v);
 var multiplayerRuntime = null;
 var banAccount = (u, reason, contentType, contentId) => {
   if (!u || isPlatformOwner(u) || u.moderation?.permanentBan) return false;
@@ -26245,18 +26250,17 @@ var recordQuarantine = (u, reason, contentType, contentId) => {
 };
 var scanExistingContent = () => {
   for (let [type, items] of [["game", state.games || []], ["toolbox-asset", state.assets || []], ["marketplace-item", state.items || []], ["game-project", state.projects || []]]) for (let item of items) {
-    if (item.moderationScan === "guard-4") continue;
+    if (item.moderationScan === "guard-5") continue;
     let result2 = type === "game" || type === "game-project" ? evaluateGameContent(item) : type === "marketplace-item" ? evaluateMarketplaceContent(item) : evaluateAssetContent(item), owner = state.users.find((u) => u.id === item.owner || type === "toolbox-asset" && u.name === item.creator);
-    item.moderationScan = "guard-4";
+    item.moderationScan = "guard-5";
     item.moderationFindings = result2.findings;
     item.moderationEngine = result2.engine;
-    if (result2.action === "ban" && isPlatformOwner(owner)) {
+    if (result2.action === "ban") {
       item.status = "quarantined";
       item.moderationStatus = "quarantined";
-      item.moderationReason = "Conte\xFAdo retido pela pol\xEDtica de seguran\xE7a da plataforma.";
+      item.moderationReason = result2.reason;
       recordQuarantine(owner, result2.reason, type, item.id);
-    } else if (result2.action === "ban") banAccount(owner, result2.reason, type, item.id);
-    else if (result2.action === "quarantine") {
+    } else if (result2.action === "quarantine") {
       if (type === "game" || type === "marketplace-item" || type === "toolbox-asset") item.status = "quarantined";
       else item.moderationStatus = "quarantined";
       item.moderationReason = result2.reason;
@@ -26440,7 +26444,7 @@ app.get("/api/games", (req, res) => {
   let age = ageYears(req.user) ?? 9;
   let visible = state.games.filter((g) => {
     let text = gameText(g), rating = gameRating(g), owner = state.users.find((u) => u.id === g.owner);
-    return g.status === "approved" && !owner?.moderation?.permanentBan && (age >= rating || g.owner === req.user?.id) && !explicitGameText(text);
+    return g.status === "approved" && !owner?.moderation?.permanentBan && (age >= rating || g.owner === req.user?.id);
   });
   let score = (g) => {
     let published = g.createdAt || g.versions?.at(-1)?.date || 0, ageDays = published ? Math.max(0, (Date.now() - published) / 864e5) : 999;
@@ -26571,7 +26575,7 @@ app.post("/api/publish/:id", need, async (req, res) => {
     g = { id: id(), project: p.id, owner: p.owner, creator: state.users.find((u) => u.id === p.owner)?.name || req.user.name, likes: [], favorites: [], versions: [], players: 0, theme: "city", status: "approved", createdAt: Date.now() };
     state.games.push(g);
   }
-  Object.assign(g, { name: p.name, description: String(req.body.description || "Um jogo criado no BLOCKWORLD STUDIO.").slice(0, 500), category: p.category, ageRating, violence: violence2, status: "approved", moderationStatus: "approved", moderationScan: "guard-4", moderationEngine: scan.engine, moderationFindings: scan.findings, moderationReviewed: Date.now(), moderationReason: null, cover: p.cover || "", scene: p.scene, script: p.script, animation: p.animation || null, visualBlocks: p.visualBlocks || [], world: normalizeWorld(p.world) });
+  Object.assign(g, { name: p.name, description: String(req.body.description || "Um jogo criado no BLOCKWORLD STUDIO.").slice(0, 500), category: p.category, ageRating, violence: violence2, status: "approved", moderationStatus: "approved", moderationScan: "guard-5", moderationEngine: scan.engine, moderationFindings: scan.findings, moderationReviewed: Date.now(), moderationReason: null, cover: p.cover || "", scene: p.scene, script: p.script, animation: p.animation || null, visualBlocks: p.visualBlocks || [], world: normalizeWorld(p.world) });
   p.moderationStatus = "approved";
   p.moderationReason = null;
   g.versions.push({ number: g.versions.length + 1, date: Date.now(), name: g.name, description: g.description, category: g.category, ageRating: g.ageRating, violence: g.violence, cover: g.cover, scene: p.scene, script: p.script, animation: p.animation || null, visualBlocks: p.visualBlocks || [], world: normalizeWorld(p.world) });
@@ -26729,7 +26733,7 @@ app.post("/api/assets", need, async (req, res) => {
   }
   a.status = "approved";
   a.moderationStatus = "approved";
-  a.moderationScan = "guard-4";
+  a.moderationScan = "guard-5";
   a.moderationEngine = scan.engine;
   a.moderationFindings = scan.findings;
   a.moderationReviewed = Date.now();
