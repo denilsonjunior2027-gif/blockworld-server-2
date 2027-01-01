@@ -9,7 +9,7 @@
   },
   "scripts": {
     "start": "node server.cjs",
-    "start:online": "node -e \"process.env.NODE_ENV='production';process.env.BW_ONLINE='1';process.env.BW_HOST='0.0.0.0';import('./server/index.js').then(m=>m.start())\""
+    "start:online": "node -e \"process.env.NODE_ENV='production';process.env.BW_ONLINE='1';process.env.BW_HOST='0.0.0.0';import('./server.cjs')\""
   },
   "dependencies": {
     "express": "^5.1.0"
