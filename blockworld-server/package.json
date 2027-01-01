@@ -1,0 +1,17 @@
+{
+  "name": "blockworld-server",
+  "version": "1.2.0",
+  "private": true,
+  "type": "module",
+  "description": "Servidor BLOCKWORLD: multiplayer online, contas e jogos publicados",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "start": "node server.cjs",
+    "start:online": "node -e \"process.env.NODE_ENV='production';process.env.BW_ONLINE='1';process.env.BW_HOST='0.0.0.0';import('./server/index.js').then(m=>m.start())\""
+  },
+  "dependencies": {
+    "express": "^5.1.0"
+  }
+}
